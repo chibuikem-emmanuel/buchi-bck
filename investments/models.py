@@ -244,22 +244,38 @@ class ActiveInvestment(models.Model):
                         and timezone.now() >= inv_end
                     ):
                         locked_user = User.objects.select_for_update().get(pk=inv.user_id)
-                        release_amount = Decimal(str(inv.amount or '0.00'))
+                        principal = Decimal(str(inv.amount or '0.00'))
+                        earned_profit = Decimal(str(inv.calculate_accumulated_profit() or '0.00'))
+                        total_payout = (principal + earned_profit).quantize(Decimal('0.01'))
 
                         inv.status = 'COMPLETED'
                         inv.is_completed = True
                         inv.save(update_fields=['status', 'is_completed'])
 
-                        locked_user.balance = Decimal(str(locked_user.balance or '0.00')) + release_amount
-                        locked_user.save(update_fields=['balance'])
+                        locked_user.balance = (
+                            Decimal(str(locked_user.balance or '0.00')) + total_payout
+                        ).quantize(Decimal('0.01'))
+                        locked_user.total_earned = (
+                            Decimal(str(locked_user.total_earned or '0.00')) + earned_profit
+                        ).quantize(Decimal('0.01'))
+                        locked_user.save(update_fields=['balance', 'total_earned'])
 
+                        stamp = timezone.now().strftime('%Y%m%d%H%M%S%f')
                         Transaction.objects.create(
                             user=locked_user,
                             transaction_type='PRINCIPAL_RELEASE',
-                            amount=release_amount,
+                            amount=principal,
                             status='APPROVED',
-                            transaction_id=f"REL-{inv.id}-{timezone.now().strftime('%Y%m%d%H%M%S%f')}"
+                            transaction_id=f"REL-{inv.id}-{stamp}",
                         )
+                        if earned_profit > Decimal('0.00'):
+                            Transaction.objects.create(
+                                user=locked_user,
+                                transaction_type='EARNING',
+                                amount=earned_profit,
+                                status='APPROVED',
+                                transaction_id=f"ERN-{inv.id}-{stamp}",
+                            )
                         self.refresh_from_db()
 
     def save(self, *args, **kwargs):

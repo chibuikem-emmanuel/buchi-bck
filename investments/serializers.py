@@ -102,13 +102,18 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return float(total or 0.00)
 
     def get_total_earned(self, obj):
-        self._process_user_expiries(obj)
-        earned = 0.00
-        for inv in self._get_investments_queryset(obj).filter(status__in=['ACTIVE', 'COMPLETED']):
-            if hasattr(inv, 'calculate_accumulated_profit'):
-                profit = inv.calculate_accumulated_profit()
-                earned += float(profit or 0.00)
-        return float(earned)
+        _settle_user_expiries(obj)
+        obj.refresh_from_db(fields=['total_earned'])
+        settled_earned = float(getattr(obj, 'total_earned', 0.00) or 0.00)
+
+        active_pending_earned = 0.00
+        investments = getattr(obj, 'active_investments', None)
+        if investments is not None:
+            for inv in investments.filter(status='ACTIVE', is_completed=False):
+                if hasattr(inv, 'calculate_accumulated_profit'):
+                    active_pending_earned += float(inv.calculate_accumulated_profit() or 0.00)
+
+        return round(settled_earned + active_pending_earned, 2)
 
     def get_withdrew_total(self, obj):
         total = obj.withdrawals.filter(status='APPROVED').aggregate(Sum('amount'))['amount__sum']
