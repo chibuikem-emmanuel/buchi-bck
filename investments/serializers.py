@@ -158,18 +158,67 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'created_at']
 
     def get_wallet_address(self, obj):
-        user = obj.user
-        for field in ['usdt_trc20', 'wallet_address', 'usdt_address', 'payout_address']:
+        # 1. Explicit wallet on the withdrawal request if saved
+        for attr in ('wallet_address', 'destination_wallet_address', 'address'):
+            val = getattr(obj, attr, None)
+            if val and str(val).strip():
+                return str(val).strip()
+
+        # 2. Match the user's registered wallet to the selected payout method
+        user = getattr(obj, 'user', None)
+        if not user:
+            return 'N/A'
+
+        method = (getattr(obj, 'method', None) or getattr(obj, 'gateway', None) or '').strip().upper()
+        method_map = {
+            'USDT TRC20': 'usdt_trc20',
+            'TRC20': 'usdt_trc20',
+            'USDT ERC20': 'usdt_erc20',
+            'ERC20': 'usdt_erc20',
+            'BTC': 'btc_address',
+            'BITCOIN': 'btc_address',
+            'ETH': 'eth_address',
+            'ETHEREUM': 'eth_address',
+            'BNB': 'bnb_address',
+        }
+
+        preferred = method_map.get(method)
+        fields_to_check = (
+            [preferred] if preferred else []
+        ) + ['usdt_trc20', 'usdt_erc20', 'btc_address', 'eth_address', 'bnb_address', 'wallet_address']
+
+        for field in fields_to_check:
+            if not field:
+                continue
             val = getattr(user, field, None)
-            if val:
-                return val
+            if val and str(val).strip():
+                return str(val).strip()
+
         return 'N/A'
 
     def get_transaction_id(self, obj):
-        for field in ['transaction_id', 'tx_hash', 'reference', 'hash']:
+        # 1. Direct field on WithdrawalRequest if present
+        for field in ('transaction_id', 'tx_hash', 'tx_id', 'reference', 'hash'):
             val = getattr(obj, field, None)
-            if val:
-                return val
+            if val and str(val).strip():
+                return str(val).strip()
+
+        # 2. Fallback to matching WITHDRAWAL Transaction record
+        tx = (
+            Transaction.objects.filter(
+                user=obj.user,
+                transaction_type='WITHDRAWAL',
+                amount=obj.amount,
+            )
+            .order_by('-id')
+            .first()
+        )
+        if tx:
+            for field in ('transaction_id', 'tx_hash', 'tx_id', 'reference', 'hash'):
+                val = getattr(tx, field, None)
+                if val and str(val).strip():
+                    return str(val).strip()
+
         return 'N/A'
 
 
