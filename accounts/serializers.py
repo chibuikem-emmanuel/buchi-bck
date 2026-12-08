@@ -73,6 +73,8 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    is_staff = serializers.BooleanField(read_only=True)
+    is_superuser = serializers.BooleanField(read_only=True)
     deposited = serializers.SerializerMethodField()
     total_deposit = serializers.SerializerMethodField()
     active_investment = serializers.SerializerMethodField()
@@ -87,7 +89,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            'id', 'username', 'email', 'balance',
+            'id', 'username', 'email', 'is_staff', 'is_superuser', 'balance',
             'deposited', 'total_deposit', 'active_investment',
             'total_earned', 'withdrew_total',
             'total_referrals', 'referral_bonus_earned',
