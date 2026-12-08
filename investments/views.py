@@ -154,6 +154,36 @@ class UserDepositCreateView(generics.GenericAPIView):
         )
 
 
+def resolve_user_wallet_for_method(user, method, explicit_wallet=''):
+    if explicit_wallet and str(explicit_wallet).strip():
+        return str(explicit_wallet).strip()
+
+    key = (method or '').strip().upper()
+    method_map = {
+        'USDT TRC20': 'usdt_trc20',
+        'TRC20': 'usdt_trc20',
+        'USDT ERC20': 'usdt_erc20',
+        'ERC20': 'usdt_erc20',
+        'BTC': 'btc_address',
+        'BITCOIN': 'btc_address',
+        'ETH': 'eth_address',
+        'ETHEREUM': 'eth_address',
+        'BNB': 'bnb_address',
+    }
+
+    preferred = method_map.get(key)
+    for field in ([preferred] if preferred else []) + [
+        'usdt_trc20', 'usdt_erc20', 'btc_address', 'eth_address', 'bnb_address'
+    ]:
+        if not field:
+            continue
+        val = getattr(user, field, None)
+        if val and str(val).strip():
+            return str(val).strip()
+
+    return ''
+
+
 class UserWithdrawalCreateView(generics.GenericAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -161,7 +191,7 @@ class UserWithdrawalCreateView(generics.GenericAPIView):
         try:
             amount = Decimal(str(request.data.get('amount', 0)))
             method = request.data.get('method') or request.data.get('gateway', 'USDT TRC20')
-            wallet_address = request.data.get('wallet_address') or request.data.get('payout_address') or ''
+            raw_wallet = request.data.get('wallet_address') or request.data.get('payout_address') or ''
         except (ValueError, TypeError):
             return Response(
                 {"error": "Invalid withdrawal amount or data format."},
@@ -180,23 +210,36 @@ class UserWithdrawalCreateView(generics.GenericAPIView):
                 if current_balance < amount:
                     return Response({"error": "Insufficient balance for this withdrawal."}, status=status.HTTP_400_BAD_REQUEST)
 
+                resolved_wallet = resolve_user_wallet_for_method(user, method, raw_wallet)
+                unique_tx_id = f"WTH-{uuid.uuid4().hex[:10].upper()}"
+
                 profile.balance = current_balance - amount
                 profile.save()
 
-                withdrawal = WithdrawalRequest.objects.create(
-                    user=user,
-                    amount=amount,
-                    method=method,
-                    status='PENDING',
-                )
+                withdrawal_kwargs = {
+                    'user': user,
+                    'amount': amount,
+                    'method': method,
+                    'status': 'PENDING',
+                }
+                if hasattr(WithdrawalRequest, 'wallet_address'):
+                    withdrawal_kwargs['wallet_address'] = resolved_wallet
+                if hasattr(WithdrawalRequest, 'transaction_id'):
+                    withdrawal_kwargs['transaction_id'] = unique_tx_id
 
-                Transaction.objects.create(
-                    user=user,
-                    transaction_type='WITHDRAWAL',
-                    amount=amount,
-                    payment_method=method,
-                    status='PENDING',
-                )
+                withdrawal = WithdrawalRequest.objects.create(**withdrawal_kwargs)
+
+                tx_kwargs = {
+                    'user': user,
+                    'transaction_type': 'WITHDRAWAL',
+                    'amount': amount,
+                    'payment_method': method,
+                    'status': 'PENDING',
+                }
+                if hasattr(Transaction, 'transaction_id'):
+                    tx_kwargs['transaction_id'] = unique_tx_id
+
+                Transaction.objects.create(**tx_kwargs)
 
             send_admin_alert(
                 title="🚨 New Withdrawal Request",
@@ -204,7 +247,8 @@ class UserWithdrawalCreateView(generics.GenericAPIView):
                     f"User: {user.username}\n"
                     f"Amount: ${amount:,.2f}\n"
                     f"Method: {method}\n"
-                    f"Wallet: {wallet_address or 'N/A'}\n"
+                    f"Wallet: {resolved_wallet or 'N/A'}\n"
+                    f"Reference: {unique_tx_id}\n"
                     f"Request ID: #{withdrawal.id}"
                 ),
                 priority="urgent",
@@ -220,7 +264,8 @@ class UserWithdrawalCreateView(generics.GenericAPIView):
                     f"- Request ID: #{withdrawal.id}\n"
                     f"- Amount: ${amount:,.2f}\n"
                     f"- Method: {method}\n"
-                    f"- Wallet: {wallet_address or 'N/A'}\n"
+                    f"- Wallet: {resolved_wallet or 'N/A'}\n"
+                    f"- Reference: {unique_tx_id}\n"
                     f"- Status: PENDING\n\n"
                     f"We will notify you once your withdrawal is processed."
                 ),
@@ -231,13 +276,14 @@ class UserWithdrawalCreateView(generics.GenericAPIView):
                     "success": True,
                     "message": f"Withdrawal request of ${amount:.2f} submitted successfully!",
                     "withdrawal_id": withdrawal.id,
+                    "transaction_id": unique_tx_id,
+                    "wallet_address": resolved_wallet,
                 },
                 status=status.HTTP_201_CREATED,
             )
 
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
 
 class UserTransactionListView(APIView):
     permission_classes = [permissions.IsAuthenticated]

@@ -158,13 +158,11 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'created_at']
 
     def get_wallet_address(self, obj):
-        # 1. Explicit wallet on the withdrawal request if saved
         for attr in ('wallet_address', 'destination_wallet_address', 'address'):
             val = getattr(obj, attr, None)
             if val and str(val).strip():
                 return str(val).strip()
 
-        # 2. Match the user's registered wallet to the selected payout method
         user = getattr(obj, 'user', None)
         if not user:
             return 'N/A'
@@ -197,13 +195,11 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
         return 'N/A'
 
     def get_transaction_id(self, obj):
-        # 1. Direct field on WithdrawalRequest if present
         for field in ('transaction_id', 'tx_hash', 'tx_id', 'reference', 'hash'):
             val = getattr(obj, field, None)
             if val and str(val).strip():
                 return str(val).strip()
 
-        # 2. Fallback to matching WITHDRAWAL Transaction record
         tx = (
             Transaction.objects.filter(
                 user=obj.user,
@@ -219,7 +215,7 @@ class WithdrawalRequestSerializer(serializers.ModelSerializer):
                 if val and str(val).strip():
                     return str(val).strip()
 
-        return 'N/A'
+        return None
 
 
 class ProcessingGatewaySerializer(serializers.ModelSerializer):
