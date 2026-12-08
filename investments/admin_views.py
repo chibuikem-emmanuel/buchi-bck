@@ -15,6 +15,9 @@ from django.db.models import Q
 from django.db.models import Sum, Count
 from django.db.models.deletion import ProtectedError
 import logging
+from django.core.exceptions import ObjectDoesNotExist
+import traceback
+from django.utils import timezone
 # Assuming you have models named InvestmentPlan and UserDeposit/Deposit defined:
 from crystals_core.notifications import send_user_email
 
@@ -1038,6 +1041,24 @@ def _to_aware(dt):
     return dt
 
 
+import logging
+from django.utils import timezone
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from .models import ActiveInvestment
+
+logger = logging.getLogger(__name__)
+
+
+def _to_aware(dt):
+    if dt is None:
+        return None
+    if timezone.is_naive(dt):
+        return timezone.make_aware(dt, timezone.get_current_timezone())
+    return dt
+
+
 class AdminExpiringDepositsView(APIView):
     permission_classes = [permissions.IsAdminUser]
 
@@ -1053,7 +1074,14 @@ class AdminExpiringDepositsView(APIView):
             for inv in overdue_qs:
                 end_dt = _to_aware(inv.end_date)
                 if end_dt and now >= end_dt:
-                    inv.check_and_update_expiry()
+                    try:
+                        inv.check_and_update_expiry()
+                    except Exception as expiry_exc:
+                        logger.exception(
+                            "Failed settling expired investment #%s: %s",
+                            inv.id,
+                            expiry_exc,
+                        )
 
             investments_qs = (
                 ActiveInvestment.objects.select_related('user', 'plan')
